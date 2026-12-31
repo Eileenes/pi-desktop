@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DesktopAgentHost } from "../src/main/desktop-agent-host.ts";
 import { SecurityAuditLog } from "../src/main/security-audit-log.ts";
@@ -84,6 +85,37 @@ async function fixture() {
 }
 
 describe("desktop session action boundaries", () => {
+	it("keeps a model fallback warning separate from a missing-model error", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "pi-model-fallback-"));
+		const host = new DesktopAgentHost(directory);
+		const runtime = await ModelRuntime.create({
+			authPath: join(directory, "auth.json"),
+			modelsPath: null,
+			refreshOnCreate: false,
+		});
+		cleanups.push(async () => {
+			await host.dispose();
+			await runtime.dispose();
+			await rm(directory, { recursive: true, force: true });
+		});
+		vi.spyOn(ModelRuntime, "create").mockResolvedValue(runtime);
+		const available = vi.spyOn(runtime, "getAvailableSnapshot").mockReturnValue([]);
+		const empty = await host.initialize();
+		expect(empty.session?.phase).toBe("error");
+		expect(empty.notice).toContain("没有可用模型");
+
+		const previous = SessionManager.inMemory(directory);
+		previous.appendModelChange("removed-provider", "old-model");
+		previous.appendMessage({ role: "user", content: "hello", timestamp: Date.now() });
+		vi.spyOn(SessionManager, "continueRecent").mockReturnValue(previous);
+		const fallback = runtime.getModels()[0];
+		available.mockReturnValue([fallback]);
+		const resumed = await host.openWorkspace(directory);
+		expect(resumed.session?.model).toEqual({ provider: fallback.provider, id: fallback.id });
+		expect(resumed.session?.phase).toBe("idle");
+		expect(resumed.notice).toContain("removed-provider/old-model");
+	});
+
 	it("returns acceptance before completion and keeps prompts on their originating session", async () => {
 		const { host, first, second } = await fixture();
 		let finish!: () => void;

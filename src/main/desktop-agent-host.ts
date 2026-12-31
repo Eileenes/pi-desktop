@@ -907,6 +907,9 @@ export class DesktopAgentHost {
 			sessionManager,
 		});
 
+		// Pi may return a catalog or restore warning even when it selected a usable fallback.
+		const modelUnavailable =
+			Boolean(created.modelFallbackMessage) && modelRuntime.getAvailableSnapshot().length === 0;
 		const statuses = new Map<string, string>();
 		const managed: ManagedSession = {
 			id: created.session.sessionId,
@@ -920,7 +923,9 @@ export class DesktopAgentHost {
 			permissionMode: "ask",
 			submitting: false,
 			unsubscribe: () => undefined,
-			...(created.modelFallbackMessage ? { error: "没有可用模型。请在设置中配置模型服务商。" } : {}),
+			...(modelUnavailable
+				? { error: "没有可用模型。请在设置中配置模型服务商。" }
+				: { extensionNotice: created.modelFallbackMessage }),
 			modelScope:
 				modelScope.patterns.length > 0
 					? {
@@ -1062,12 +1067,7 @@ export class DesktopAgentHost {
 			// UI 桥不可用时扩展交互静默降级。
 		}
 
-		if (
-			!options.sessionFile &&
-			created.session.messages.length === 0 &&
-			!created.modelFallbackMessage &&
-			created.session.model
-		) {
+		if (!options.sessionFile && created.session.messages.length === 0 && !modelUnavailable && created.session.model) {
 			const currentModel = created.session.model;
 			const scoped = modelScope.scopedModels.find(
 				(entry) => entry.model.provider === currentModel.provider && entry.model.id === currentModel.id,
